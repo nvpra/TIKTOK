@@ -446,8 +446,39 @@ jobs:
           fi
 
       - name: Sign Universal APKs
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
-          echo "${{ secrets.KEYSTORE_B64 }}" | base64 --decode > new.keystore
+          # Ignore accidental spaces/newlines from mobile copy-paste, then validate the secret.
+          printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > new.keystore
+          if ! keytool -list -keystore new.keystore -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null 2>&1; then
+            echo "::error::KEYSTORE_B64 is not a valid keystore, or KEYSTORE_PASSWORD/KEY_ALIAS is incorrect. Re-create the Base64 secret from the original .p12 file."
+            exit 1
+          fi
+
+          APKSIGNER=$(ls $ANDROID_SDK_ROOT/build-tools/*/apksigner | tail -1)
+
+          should_build() {
+            [ "$BUILD_VARIANT" = "$1" ] || [ "$BUILD_VARIANT" = "both" ]
+          }
+
+          sign_variant() {
+            VARIANT="$1"
+            $APKSIGNER sign --ks new.keystore \
+              --ks-pass "pass:$KEYSTORE_PASSWORD" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --out "tiktok-rv-${VARIANT}.apk" "unsigned-merged-${VARIANT}.apk"
+          }
+
+          if should_build original; then
+            sign_variant original
+          fi
+
+          if should_build asia; then
+            sign_variant asia
+          fi
 
           APKSIGNER=$(ls $ANDROID_SDK_ROOT/build-tools/*/apksigner | tail -1)
 
